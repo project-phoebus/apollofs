@@ -14,7 +14,9 @@ import (
 // dir_internal.h, dir_page_hdr_t).  Every page starts with an 0x12-byte
 // header:
 //
-//	+0x00 u16 flags: (kind<<14) | version; kind 0 = leaf, 1 = interior;
+//	+0x00 u16 flags: (kind<<14) | version; kind 0 = leaf, 1 = interior,
+//	          2 = link overflow (link text that did not fit its entry's
+//	          page; apollofs neither writes nor reads these);
 //	          bit 13 = page holds deleted entries; version is 5
 //	+0x02 uid split stamp (shared by the pages one split wrote; 0 on a
 //	          directory that never split)
@@ -33,7 +35,7 @@ import (
 //
 //	type 1 (interior): +2 u16 child page, +4 name
 //	type 2 (object):   +4 uid, +0xC u32 0, +0x10 name
-//	type 3 (hard link/node entry): +4 uid, +0xC u32, +0x14 name
+//	type 3 (hard link/node entry): +4 uid, +0xC u32 network, +0x14 name
 //	type 4 (soft link): +2 u16 text length, +4 u16 0xFFFF (text inline),
 //	                   +6 6 bytes 0, +0xC name, then the link text
 //
@@ -41,19 +43,20 @@ import (
 // entry named "\x00" that sorts before every real name.
 
 const (
-	DirPageSize        = 1024
-	DirPageHdrSize     = 0x12
-	DirRootAreaLen     = 0x70
-	DirPageVersion     = 5
-	DirKindLeaf        = 0
-	DirKindInterior    = 1
-	DirEntryDeleted    = 0x80
-	DirEntryInterior   = 1
-	DirEntryObject     = 2
-	DirEntryHardLink   = 3
-	DirEntrySoftLink   = 4
-	dirIndexBaseRoot   = DirPageHdrSize + DirRootAreaLen
-	dirIndexBaseNormal = DirPageHdrSize
+	DirPageSize         = 1024
+	DirPageHdrSize      = 0x12
+	DirRootAreaLen      = 0x70
+	DirPageVersion      = 5
+	DirKindLeaf         = 0
+	DirKindInterior     = 1
+	DirKindLinkOverflow = 2
+	DirEntryDeleted     = 0x80
+	DirEntryInterior    = 1
+	DirEntryObject      = 2
+	DirEntryHardLink    = 3
+	DirEntrySoftLink    = 4
+	dirIndexBaseRoot    = DirPageHdrSize + DirRootAreaLen
+	dirIndexBaseNormal  = DirPageHdrSize
 )
 
 var dirNameOffset = [8]int{0, 4, 0x10, 0x14, 0xC, 0, 0, 0}
@@ -87,7 +90,7 @@ type DirEnt struct {
 	Type     uint8 // DirEntryObject, DirEntryHardLink or DirEntrySoftLink
 	Name     []byte
 	UID      uid.UID // types 2 and 3
-	Extra    uint32  // +0xC longword (types 2, 3)
+	Extra    uint32  // +0xC longword: 0 (type 2), the network (type 3); ParseDirEntry: the child page (type 1)
 	LinkText []byte  // type 4
 }
 

@@ -61,7 +61,7 @@ type PVLabel struct {
 	NumParts        uint16    // 0xA8 volumes in a striped set (1)
 	PartNum         uint16    // 0xAA this volume's place in the set (1)
 	PartDev         [8]uint16 // 0xAC
-	Interleave      uint16    // 0xBC striping mode
+	StripeMode      uint16    // 0xBC block allocation algorithm of a multi-disk set: 1 sector striping, 2 cylinder striping, 4/5 hybrid across 2/4 controllers (db)
 	SectorsPerBlock uint16    // 0xBE hardware sectors per block (1)
 	WordC0          uint16    // 0xC0 (1 on an SR10.3 volume)
 	RevisionLen     uint16    // 0xC2
@@ -115,7 +115,7 @@ func (l PVLabel) Print() {
 	fmt.Printf("SectorStart: %d\n", l.SectorStart)
 	fmt.Printf("SectorSize: %d\n", l.SectorSize)
 	fmt.Printf("PreComp: %d\n", l.PreCompCylinder)
-	fmt.Printf("AddrEnd: %d NumParts: %d PartNum: %d Interleave: %d SectorsPerBlock: %d\n", l.AddrEnd, l.NumParts, l.PartNum, l.Interleave, l.SectorsPerBlock)
+	fmt.Printf("AddrEnd: %d NumParts: %d PartNum: %d StripeMode: %d SectorsPerBlock: %d\n", l.AddrEnd, l.NumParts, l.PartNum, l.StripeMode, l.SectorsPerBlock)
 	if l.BadspotLen != 0 || l.DiagLen != 0 {
 		fmt.Printf("BadspotLen: %d DiagLen: %d\n", l.BadspotLen, l.DiagLen)
 	}

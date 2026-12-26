@@ -16,8 +16,10 @@ Sources: the kernel reconstruction in domainos-archeology/source/domain_os
   set, interleave, sectors_per_block = 1, invol's revision string; on a
   SCSI volume also 0xF6/0xF8, the badspot and diagnostic areas' sizes).
 - LV label (LV block 0, 0x308 bytes, bat_$label_t): BAT header at 0x2C, the
-  100-byte VTOC header (vtoc_$vol_t) at 0x4C, times at 0xB0.., salvage
-  flag 0xCE, BAT partition table at 0xFC (64 x {free count, status byte +
+  100-byte VTOC header (vtoc_$vol_t) at 0x4C, times at 0xB0.. (label
+  written, mounting node, its boot time, mounted 0xBC, dismounted 0xC0),
+  the shutdown state at 0xCE (0 dismounted, 1 mounted, 2 salvaged), BAT
+  partition table at 0xFC (64 x {free count, status byte +
   current VTOCE block}).  The alternate copy lives in the last block.
 - BAT: a set bit is a FREE block; LSB-first in big-endian longwords; LV
   blocks 0..10 (label + sysboot) are outside it.
@@ -155,8 +157,8 @@ them) as this invol does.
 - The interleave: set_disk_layout's default, by class: 0x000 to 0x300 2,
   0x400 to 0x700 1, any other class 2 (floppy 2, storage module type 0 9,
   others 5).  process_disk takes it as the LV interleave and create_lv
-  stores it as a longword at LV label +0x3E: step_blocks 0, bat_step 2 on
-  the DN300's disks.  BAT_$ALLOCATE (domain_os/bat/allocate.pas) spreads
+  stores it as the longword bat_step at LV label +0x3E: 2 on the DN300's
+  disks.  BAT_$ALLOCATE (domain_os/bat/allocate.pas) spreads
   the blocks of one call that far apart, so the kernel can start the next
   read before the next sector passes.  apollofs lays files out the same
   way: on a volume whose step is above 1 it walks the bitmap as

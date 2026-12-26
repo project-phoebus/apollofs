@@ -19,6 +19,10 @@ type LogicalVolume struct {
 }
 
 // LVLabel is LV block 0 (bat_$label_t, domain_os/bat/bat.h), 0x308 bytes.
+// The names from 0xB0 on are those of Apollo's debugger, /com/db, which
+// prints the label field by field; they are what the SR10.2 kernel does
+// (BAT_$MOUNT stores the clock at 0xB0 and 0xBC and 1 at 0xCE, BAT_$DISMOUNT
+// the clock at 0xB0 and 0xC0 and 0 at 0xCE).
 type LVLabel struct {
 	Version              int16            // 0x00 0 = pre-SR10, 1 = SR10
 	Ignore1              int16            // 0x02
@@ -26,20 +30,36 @@ type LVLabel struct {
 	UID                  uid.UID          // 0x24
 	BATHeader            BATHeader        // 0x2C
 	VTOCHeader           VTOCHeader       // 0x4C
-	LabelWritten         uint32           // 0xB0 time LV label written (mount time)
+	LabelWritten         uint32           // 0xB0 time the label was last written (mount and dismount)
 	LastMountedNode      uint32           // 0xB4 top 12 bits unused, node id below
-	BootTime             uint32           // 0xB8
-	DismountedTime       uint32           // 0xBC
-	CurrentTime          uint32           // 0xC0
-	Reserved1            [10]byte         // 0xC4
-	SalvageFlag          int16            // 0xCE 1 = mounted / needs salvage
-	Reserved2            [0x2c]byte       // 0xD0 (calendar data; last valid time at 0xE6)
+	BootTime             uint32           // 0xB8 when the node that mounted it booted
+	MountedTime          uint32           // 0xBC
+	DismountedTime       uint32           // 0xC0
+	SalvageNode          uint32           // 0xC4 node id in the low 20 bits
+	SalvageTime          uint32           // 0xC8
+	SalvageMode          int16            // 0xCC
+	SysShutState         int16            // 0xCE LVDismounted, LVMounted (needs salvage if found so) or LVSalvaged
+	DumpStartTime        uint32           // 0xD0
+	DumpEndTime          uint32           // 0xD4
+	DumpCurUID           uid.UID          // 0xD8
+	UTCDelta             int16            // 0xE0
+	TZName               [4]byte          // 0xE2
+	LastValidTime        [4]byte          // 0xE6 a clock value, big-endian (not on a longword boundary)
+	UnusedEA             [10]byte         // 0xEA
+	InvolUID             uid.UID          // 0xF4 a UID invol leaves here (unused to db; see Format)
 	NumPartitions        uint16           // 0xFC
 	PartitionStartOffset uint16           // 0xFE
 	PartitionSize        uint32           // 0x100
-	Unknown104           uint32           // 0x104
+	ExtensionBlock       uint32           // 0x104 the logical badspot / zone extension block
 	Partitions           [64]BATPartition // 0x108
 }
+
+// The values of LVLabel.SysShutState.
+const (
+	LVDismounted = 0
+	LVMounted    = 1
+	LVSalvaged   = 2
+)
 
 func (l LVLabel) Print() {
 	var versionExtra string
@@ -54,6 +74,7 @@ func (l LVLabel) Print() {
 	fmt.Printf("UID: %s\n", l.UID)
 	fmt.Printf("Label Written: %s\n", util.FormatTimestamp(l.LabelWritten))
 	fmt.Printf("Boot Time: %s\n", util.FormatTimestamp(l.BootTime))
+	fmt.Printf("Mounted Time: %s\n", util.FormatTimestamp(l.MountedTime))
 	fmt.Printf("Dismounted Time: %s\n", util.FormatTimestamp(l.DismountedTime))
 	l.BATHeader.Print()
 	l.VTOCHeader.Print()

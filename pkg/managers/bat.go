@@ -170,11 +170,11 @@ func (bm *BATManager) Allocate(hint fs.DAddr) (fs.DAddr, error) {
 }
 
 // Step is the volume's BAT step, the stride BAT_$ALLOCATE spreads the
-// blocks of one allocation by: the label's step_long (+0x3E, step_blocks
-// and bat_step read as one longword), 3 when that is 0 (BAT_$MOUNT).
+// blocks of one allocation by: the label's bat_step (the longword at
+// +0x3E), 3 when that is 0 (BAT_$MOUNT).
 func (bm *BATManager) Step() int {
 	h := bm.hdr()
-	s := int(h.StepBlocks)<<16 | int(h.BatStep)
+	s := int(h.Step())
 	if s == 0 {
 		s = 3
 	}

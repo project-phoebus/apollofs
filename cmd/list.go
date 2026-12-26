@@ -36,7 +36,7 @@ func listEntry(v *managers.Volume, path string, ent fs.DirEnt) {
 	}
 	h := e.Header
 	clockh := uint32(h.DTM[0])<<24 | uint32(h.DTM[1])<<16 | uint32(h.DTM[2])<<8 | uint32(h.DTM[3])
-	fmt.Printf("%-10s %d/%d %08x %10d  %s %s\n", kind, h.SystemType, h.Rights[0], h.ACLFlags, h.CurrentLength,
+	fmt.Printf("%-10s %d/%d %08x %10d  %s %s\n", kind, h.SystemType, h.Rights[0], h.RightsWord(), h.CurrentLength,
 		util.ClockhToTime(clockh).Format("2006-01-02 15:04:05"), path)
 }
 

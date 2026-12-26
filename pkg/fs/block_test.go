@@ -22,7 +22,7 @@ func TestPVLabelLayout(t *testing.T) {
 	require.Equal(t, 0x98, int(unsafe.Offsetof(l.PreCompCylinder)))
 	require.Equal(t, 0xA0, int(unsafe.Offsetof(l.AddrEnd)))
 	require.Equal(t, 0xA8, int(unsafe.Offsetof(l.NumParts)))
-	require.Equal(t, 0xBC, int(unsafe.Offsetof(l.Interleave)))
+	require.Equal(t, 0xBC, int(unsafe.Offsetof(l.StripeMode)))
 	require.Equal(t, 0xBE, int(unsafe.Offsetof(l.SectorsPerBlock)))
 	require.Equal(t, 0xC4, int(unsafe.Offsetof(l.Revision)))
 	require.Equal(t, 0xF6, int(unsafe.Offsetof(l.BadspotLen)))

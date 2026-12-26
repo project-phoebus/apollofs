@@ -12,8 +12,8 @@ type BATHeader struct {
 	FirstBATBlockDAddr    DAddr  // 0x34
 	BlockNumOfFirstBATBit DAddr  // 0x38
 	VolumeTrouble         uint16 // 0x3C bit 12: needs salvage (new format)
-	StepBlocks            uint16 // 0x3E
-	BatStep               uint16 // 0x40 (kernel defaults step pair to 0/3)
+	BatStepHi             uint16 // 0x3E bat_step is one longword that is not on a longword
+	BatStepLo             uint16 // 0x40 boundary: use Step and SetStep.  BAT_$MOUNT takes 0 as 3
 	Reserved42            uint16 // 0x42
 	ReservedBlocks        uint32 // 0x44
 	Unknown48             uint32 // 0x48
@@ -28,6 +28,12 @@ type BATPartition struct {
 	StatusVTOCE uint32
 }
 
+// Step is bat_step, the longword at +0x3E.
+func (h BATHeader) Step() uint32 { return uint32(h.BatStepHi)<<16 | uint32(h.BatStepLo) }
+
+// SetStep stores bat_step.
+func (h *BATHeader) SetStep(s uint32) { h.BatStepHi, h.BatStepLo = uint16(s>>16), uint16(s) }
+
 func (h BATHeader) Print() {
 	fmt.Println("BATHeader:")
 	fmt.Println("  NumBlocksRepresented:", h.NumBlocksRepresented)
@@ -35,7 +41,7 @@ func (h BATHeader) Print() {
 	fmt.Println("  FirstBATBlockDAddr:", h.FirstBATBlockDAddr)
 	fmt.Println("  BlockNumOfFirstBATBit:", h.BlockNumOfFirstBATBit)
 	fmt.Println("  VolumeTrouble:", h.VolumeTrouble)
-	fmt.Println("  BatStep:", h.BatStep)
+	fmt.Println("  BatStep:", h.Step())
 }
 
 type BATBlock struct {

@@ -8,15 +8,16 @@ import (
 	"github.com/project-phoebus/apollofs/pkg/uid"
 )
 
-// VTOCHeader is the 100-byte "VTOC Header" of the LV label (label+0x4C),
-// the kernel's per-volume vtoc_$vol_t (domain_os/vtoc/vtoc_internal.h).
+// VTOCHeader is the 100-byte "VTOC Header" of the LV label (label+0x4C).
+// /com/db prints the same fields as version, vtoc_size, vtoc_blocks,
+// net_root_x, root_dir_x, os_x and boot_x.
 type VTOCHeader struct {
-	Version             int16       // 0x00 hash_type: 0/1 UID_$HASH, 2 shift-xor, 3 xor
-	VTOCSizeInBlocks    int16       // 0x02 hash_size: number of hash buckets (4 per bucket block)
-	VTOCBlocksUsed      int32       // 0x04 blocks_added: bucket blocks allocated
-	NetworkRootDirVTOCX VTOCX       // 0x08 name_dir1
-	DiskEntryDirVTOCX   VTOCX       // 0x0C name_dir2
-	OSPagingFileVTOCX   VTOCX       // 0x10 current_vtoce
+	Version             int16       // 0x00 selects the UID hash: 0/1 UID_$HASH, 2 shift-xor, 3 xor
+	VTOCSizeInBlocks    int16       // 0x02 number of hash buckets (4 per bucket block)
+	VTOCBlocksUsed      int32       // 0x04 bucket blocks allocated
+	NetworkRootDirVTOCX VTOCX       // 0x08
+	DiskEntryDirVTOCX   VTOCX       // 0x0C
+	OSPagingFileVTOCX   VTOCX       // 0x10
 	SysbootVTOCX        VTOCX       // 0x14
 	VTOCMapData         VTOCMapData // 0x18 ten {count u16, base u32} bucket-block extents
 	CurBktBlock         uint32      // 0x54 bucket block being handed out for overflow
@@ -100,32 +101,44 @@ type VTOCEHeaderSR9 struct {
 // VTOCEHeader is the first 0xC4 bytes of an SR10 VTOCE.  Bytes 0x00..0x8F
 // are the object attributes the AST caches (aote_t +0x0C..+0x9B in
 // domain_os/ast/ast.h); an rbak/wbak tape stores 0x00..0x77 of them
-// verbatim in its file and directory records.
+// verbatim in its file and directory records.  The field meanings are
+// those /com/db prints (type uid, cur_len, blocks_used, dtm, dtu, dtv, dta,
+// dir uid, lock_key, rights, unix ids, ref_cnt, Real Device #, Mgr_Data).
 type VTOCEHeader struct {
-	Version          uint8   // 0x00 object kind (always 1; VTOC_$ALLOCATE forces it)
-	SystemType       uint8   // 0x01 sub type: 0 file, 1 directory, 2 root directory, 4/5 device
-	Flags            uint16  // 0x02 0x8000 = entry in use
-	ObjectUID        uid.UID // 0x04
-	ObjectTypeDefUID uid.UID // 0x0C type UID (0x321 unstruct, 0x322 coff, 0x311 uasc, ...)
-	CurrentLength    uint32  // 0x14 bytes
-	BlocksUsed       uint32  // 0x18 data pages + file-map blocks
-	DTM              [8]byte // 0x1C 48-bit clock + pad: date/time modified
-	DTU              [8]byte // 0x24 date/time used
-	DTC              [8]byte // 0x2C
-	DTA              [8]byte // 0x34 attributes modified
-	DirectoryUID     uid.UID // 0x3C parent directory
-	Node             uint32  // 0x44
-	OwnerUID         uid.UID // 0x48 person
-	GroupUID         uid.UID // 0x50
-	OrgUID           uid.UID // 0x58
-	Rights           [4]byte // 0x60 owner, group, org, world
-	ACLFlags         uint32  // 0x64
-	ACLExt           [3]uint32
-	RefCount         uint16   // 0x74
-	U76              uint16   // 0x76
-	Reserved78       [16]byte // 0x78
-	ObjectACLUID     uid.UID  // 0x88
-	Reserved90       [52]byte // 0x90
+	Version          uint8     // 0x00 object kind (always 1; VTOC_$ALLOCATE forces it)
+	SystemType       uint8     // 0x01 sub type: 0 file, 1 directory, 2 root directory, 4/5 device
+	Flags            uint16    // 0x02 0x8000 = entry in use
+	ObjectUID        uid.UID   // 0x04
+	ObjectTypeDefUID uid.UID   // 0x0C type UID (0x321 unstruct, 0x322 coff, 0x311 uasc, ...)
+	CurrentLength    uint32    // 0x14 bytes
+	BlocksUsed       uint32    // 0x18 data pages + file-map blocks
+	DTM              [8]byte   // 0x1C 48-bit clock + pad: date/time modified
+	DTU              [8]byte   // 0x24 date/time used
+	DTV              [8]byte   // 0x2C db's dtv
+	DTA              [8]byte   // 0x34 attributes modified
+	DirectoryUID     uid.UID   // 0x3C parent directory
+	ObjectLockKey    uint32    // 0x44 1 = any access, 0 = all readers, else the locking node's id
+	OwnerUID         uid.UID   // 0x48 person
+	GroupUID         uid.UID   // 0x50
+	OrgUID           uid.UID   // 0x58
+	Rights           [5]byte   // 0x60 owner, group, org, world, stat
+	Flags2           uint8     // 0x65 0x80 local access only, 0x40 can't delete, 0x20 audit reads, 0x10 audit writes
+	Unused66         uint16    // 0x66
+	OwnerID          uint32    // 0x68 the owner's Unix id
+	GroupID          uint32    // 0x6C the group's
+	OrgID            uint32    // 0x70 the organization's
+	RefCount         uint16    // 0x74
+	RealDevice       uint16    // 0x76 device number (major, minor) of a device file
+	MgrDataA         [2]uint32 // 0x78
+	MgrDataB         [2]uint32 // 0x80
+	ObjectACLUID     uid.UID   // 0x88 extended ACL
+	Reserved90       [52]byte  // 0x90
+}
+
+// RightsWord is header bytes 0x64..0x67 as one longword (the fifth rights
+// byte, Flags2 and the unused word), as the listings print them.
+func (h VTOCEHeader) RightsWord() uint32 {
+	return uint32(h.Rights[4])<<24 | uint32(h.Flags2)<<16 | uint32(h.Unused66)
 }
 
 // VTOCEAttrSize is how much of a VTOCE header an rbak tape record carries.
@@ -255,7 +268,7 @@ func (e VTOCE) Print() {
 	fmt.Println("  BlocksUsed:", e.Header.BlocksUsed)
 	fmt.Printf("  DTM: %x DTU: %x\n", e.Header.DTM[:6], e.Header.DTU[:6])
 	fmt.Println("  DirectoryUID:", e.Header.DirectoryUID)
-	fmt.Printf("  Owner/Group/Org: %s %s %s rights %x flags %08x\n", e.Header.OwnerUID, e.Header.GroupUID, e.Header.OrgUID, e.Header.Rights[:], e.Header.ACLFlags)
+	fmt.Printf("  Owner/Group/Org: %s %s %s rights %x flags %08x\n", e.Header.OwnerUID, e.Header.GroupUID, e.Header.OrgUID, e.Header.Rights[:4], e.Header.RightsWord())
 	fmt.Println("  FileMap0:")
 	for i, daddr := range e.FileMap0 {
 		if daddr == 0 {

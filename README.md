@@ -87,7 +87,7 @@ Name:
 ID: 20012345.776175d5
 Label Written: Sun, 20 Nov 2044 18:44:46 UTC
 Boot Time: Sun, 20 Nov 2044 16:03:05 UTC
-Dismounted Time: Sun, 20 Nov 2044 16:03:23 UTC
+Mounted Time: Sun, 20 Nov 2044 16:03:23 UTC
 VTOCHeader:
   Version: 2
   VTOCSizeInBlocks: 3623

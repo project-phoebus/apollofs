@@ -122,7 +122,7 @@ func TestStepOneVolumes(t *testing.T) {
 	v, err := Format(filepath.Join(t.TempDir(), "esdi.awd"), FormatOptions{DriveType: dt, PagingFilePages: 40})
 	require.NoError(t, err)
 	require.Equal(t, 1, v.BAT.Step())
-	require.Zero(t, v.LV.Label.BATHeader.StepBlocks)
+	require.Equal(t, uint32(1), v.LV.Label.BATHeader.Step())
 	require.NoError(t, v.Close())
 	d := drives.SCSIDisk{Cylinders: 100, Heads: 4, SectorsPerTrack: 32}
 	v, err = Format(filepath.Join(t.TempDir(), "scsi.awd"), FormatOptions{SCSI: &d, PagingFilePages: 40})
@@ -138,7 +138,7 @@ func TestAllocateStepped(t *testing.T) {
 	lv := &fs.LogicalVolume{}
 	l := &lv.Label
 	l.Version = 1
-	l.BATHeader = fs.BATHeader{NumBlocksRepresented: 64, BlockNumOfFirstBATBit: 11, BatStep: 2}
+	l.BATHeader = fs.BATHeader{NumBlocksRepresented: 64, BlockNumOfFirstBATBit: 11, BatStepLo: 2}
 	l.NumPartitions, l.PartitionSize = 1, 1000
 	bm := NewBATManager(lv)
 	bm.InitEmpty()
@@ -158,7 +158,7 @@ func TestAllocateStepped(t *testing.T) {
 	require.Equal(t, int32(64-9), l.BATHeader.NumFreeBlocks)
 	require.Equal(t, uint32(64-9), l.Partitions[0].FreeCount)
 	// step 0 is BAT_$MOUNT's 3
-	l.BATHeader.BatStep = 0
+	l.BATHeader.SetStep(0)
 	require.Equal(t, 3, bm.Step())
 }
 

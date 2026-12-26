@@ -174,7 +174,7 @@ func (nm *NamingManager) LookupParent(p string) (*Dir, string, error) {
 
 func (nm *NamingManager) stampTimes(e *fs.VTOCE) {
 	t := util.ClockBytes(nm.v.Now())
-	e.Header.DTM, e.Header.DTU, e.Header.DTC, e.Header.DTA = t, t, t, t
+	e.Header.DTM, e.Header.DTU, e.Header.DTV, e.Header.DTA = t, t, t, t
 }
 
 // newVTOCE builds the VTOCE for a new object from attrs (or the default).

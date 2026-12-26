@@ -47,13 +47,10 @@ const FirstDataBlock = 11
 const sysbootPages = 10
 
 // The words invol stores at +0x3F8 of the PV label (process_disk) and of
-// the LV label (create_lv), and the LV label offsets of the time zone name
-// and the last valid time (bat_$label_t tz_name, last_valid_time).
+// the LV label (create_lv).
 const (
-	pvLabelMagic   = 0xFEDCA986
-	lvLabelMagic   = 0xFEDCA987
-	lvTZNameOff    = 0xE2
-	lvLastValidOff = 0xE6
+	pvLabelMagic = 0xFEDCA986
+	lvLabelMagic = 0xFEDCA987
 )
 
 // sau2Partitions is create_lv's BAT partition table (SR10): zones of whole
@@ -331,12 +328,11 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 		FirstBATBlockDAddr:    batStart,
 		BlockNumOfFirstBATBit: FirstDataBlock,
 		VolumeTrouble:         0xE000,
-		BatStep:               1,
+		BatStepLo:             1,
 	}
 	if sau2 {
-		// create_lv stores the LV interleave as the longword step_long
-		l.BATHeader.StepBlocks = 0
-		l.BATHeader.BatStep = uint16(dt.DefaultInterleave())
+		// create_lv stores the LV interleave as the step
+		l.BATHeader.SetStep(uint32(dt.DefaultInterleave()))
 	}
 	l.VTOCHeader = fs.VTOCHeader{
 		Version:          2,
@@ -349,10 +345,10 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 		// create_lv writes only the mount time and the last valid time,
 		// with the time zone name "UTC "; the rest is BAT_$MOUNT's
 		l.LabelWritten = clockh
-		copy(l.Reserved2[lvTZNameOff-0xD0:], "UTC ")
-		binary.BigEndian.PutUint32(l.Reserved2[lvLastValidOff-0xD0:], clockh)
+		copy(l.TZName[:], "UTC ")
+		binary.BigEndian.PutUint32(l.LastValidTime[:], clockh)
 	} else {
-		l.LabelWritten, l.BootTime, l.DismountedTime, l.CurrentTime = clockh, clockh, clockh, clockh
+		l.LabelWritten, l.BootTime, l.MountedTime, l.DismountedTime = clockh, clockh, clockh, clockh
 		l.LastMountedNode = opt.NodeID
 	}
 	l.NumPartitions = uint16(nParts)
@@ -403,7 +399,7 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 		e := &fs.VTOCE{}
 		e.SetAttrs(rootDirAttrs)
 		t := util.ClockBytes(opt.Now)
-		e.Header.DTM, e.Header.DTU, e.Header.DTC, e.Header.DTA = t, t, t, t
+		e.Header.DTM, e.Header.DTU, e.Header.DTV, e.Header.DTA = t, t, t, t
 		e.Header.ObjectUID = gen.Next()
 		e.Header.DirectoryUID = parent
 		e.Header.CurrentLength, e.Header.BlocksUsed = 0, 0
@@ -458,7 +454,7 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 	pf := &fs.VTOCE{}
 	pf.SetAttrs(pagingFileAttrs)
 	t := util.ClockBytes(opt.Now)
-	pf.Header.DTM, pf.Header.DTU, pf.Header.DTC, pf.Header.DTA = t, t, t, t
+	pf.Header.DTM, pf.Header.DTU, pf.Header.DTV, pf.Header.DTA = t, t, t, t
 	pf.Header.ObjectUID = gen.Next()
 	pfx, err := v.VTOC.AllocateEntry(pf, root.X.BlockDAddr())
 	if err != nil {
@@ -479,8 +475,7 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 	if sau2 {
 		u = nodeData
 	}
-	binary.BigEndian.PutUint32(l.Reserved2[0x24:], u.Hi)
-	binary.BigEndian.PutUint32(l.Reserved2[0x28:], u.Lo)
+	l.InvolUID = u
 	if err := v.Flush(); err != nil {
 		return nil, err
 	}
