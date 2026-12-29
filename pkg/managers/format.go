@@ -280,7 +280,9 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 	pv.AltLVLabelDAddr[0] = altLV
 	copy(pv.Revision[:], opt.Revision)
 	pvBlock := fs.NewBlock(fs.BlockHeader{ObjectUID: uid.UIDpvlabel, LastWritten: clockh}, pv)
-	if sau2 {
+	if sau2 || esdi != nil {
+		// process_disk's word (on an ESDI volume too: Apollo's SR10.4
+		// 0x504 volume has it in the label and its copies)
 		binary.BigEndian.PutUint32(pvBlock.Data[0x3F8:], pvLabelMagic)
 	}
 	if err := fs.WriteBlockTo(f, headers, 0, &pvBlock); err != nil {
@@ -288,11 +290,11 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 		return nil, err
 	}
 	lvBlock := fs.NewBlock(fs.BlockHeader{ObjectUID: uid.UIDlvlabel, LastWritten: clockh, PVBlockDAddr: lvStart}, fs.LVLabel{Version: 1})
-	if sau2 {
-		// create_lv: the SR10 word, and no alternate LV label word
-		binary.BigEndian.PutUint32(lvBlock.Data[0x3F8:], lvLabelMagic)
-		binary.BigEndian.PutUint32(lvBlock.Data[0x3FC:], 0xFFFFFFFF)
-	}
+	// create_lv: the SR10 word; badspot_$write_lv's end of an empty LV
+	// bad-spot list (a version 1 label holds none) at 0x3FC; no alternate
+	// LV label word
+	binary.BigEndian.PutUint32(lvBlock.Data[0x3F8:], lvLabelMagic)
+	binary.BigEndian.PutUint32(lvBlock.Data[0x3FC:], 0xFFFFFFFF)
 	if err := fs.WriteBlockTo(f, headers, lvStart, &lvBlock); err != nil {
 		f.Close()
 		return nil, err
@@ -308,6 +310,17 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 			f.Close()
 			return nil, err
 		}
+	}
+	var bsErr error
+	switch {
+	case opt.SCSI != nil:
+		bsErr = writeLogicalBadspotList(f, headers, &pv, clockh)
+	case sau2:
+		bsErr = writeCHSBadspotList(f, headers, &pv, clockh)
+	}
+	if bsErr != nil {
+		f.Close()
+		return nil, bsErr
 	}
 	f.Close()
 

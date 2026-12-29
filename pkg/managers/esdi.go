@@ -56,8 +56,7 @@ func writeESDIReserved(f *os.File, d drives.ESDIDisk, pv *fs.Block, label *fs.PV
 		b.Header.LastWritten = clockh
 		b.Header.PVBlockDAddr = fs.DAddr(d.BadspotDAddr() + i)
 		if i%bpt == 0 && i/bpt < esdiCopies {
-			b.Data[0] = 1
-			copy(b.Data[fs.BlockDataSize-4:], []byte{0xFF, 0xFF, 0xFF, 0x01})
+			emptyCHSBadspotList(&b.Data)
 		}
 		if err := fs.WriteBlockTo(f, true, b.Header.PVBlockDAddr, &b); err != nil {
 			return err

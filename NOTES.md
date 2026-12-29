@@ -115,8 +115,16 @@ sau9/invol, loaded at 0x04002C00: file offset = address - 0x04002C00).
   MAME needs a geometry the guess gives back (C x 16 x 63 always does);
   invol --scsi says when it does not.
 
+- The badspot area (0x8C, 0xF6 blocks) is five runs of n = 0xF6 / 5
+  blocks, as badspot_$init lays out a logically addressed disk: run i's
+  header block at first + i x n (0xFFDFC625, 5, the entry count 0 and the
+  five runs' first blocks) and its list from first + i x n + 1.  The empty
+  list block is 01 00 ..., then FFFF and the checksum FF01 at 0x200 (after
+  127 daddrs).  Without it Apollo's salvol stops with 0x00210005 (no
+  physical bad spot blocks).
+
 Not reproduced: invol's placement of the LV (apollofs's layout is the same
-as on its other volumes), the badspot list's contents (left zero).
+as on its other volumes).
 
 ## ESDI volumes (invol -t 5nn)
 
@@ -150,9 +158,10 @@ UIDs, times and names; MAME's devices/bus/isa/omti8621.cpp.
   block among them, a copy of the PV label with its own daddr in the
   header.  cpboot rewrites the copies with the label.
 
-Not reproduced on ESDI volumes: the words invol stores at 0x3F8 of the PV
-label (0xFEDCA986) and the LV label (0xFEDCA987); the SR10.2 kernel boots
-volumes without them.  The sau2 invol's volumes have them (below).
+The words invol stores at 0x3F8 of the PV label (0xFEDCA986) and the LV
+label (0xFEDCA987, and 0xFFFFFFFF at 0x3FC, the end of the LV label's
+empty bad-spot list) are on Apollo's SR10.4 0x504 volume; apollofs writes
+them on every volume (the SR10.2 kernel boots volumes without them).
 
 ## The SR10.2 sau2 invol (invol -t for the other Winchesters)
 
@@ -201,6 +210,11 @@ them) as this invol does.
   tz_name `UTC ` (0xE2): the node and the boot, dismount and current times
   are BAT_$MOUNT's; node_data's UID at 0xF4; 0xFEDCA987 at 0x3F8 and
   0xFFFFFFFF at 0x3FC (no alternate-label word).
+- The badspot cylinder (the last; badspot_$write): an empty list block,
+  01 00 ... FFFF FF01 (as on an ESDI volume), in sector 0 of heads 0 to 4;
+  the rest zero.  The list block's header is not checked by its reader
+  (Apollo's ESDI volumes have stack garbage there); apollofs writes its
+  own daddr.
 - BAT partitions (create_lv): cyls = LV size / bpc; zones = ceil(cyls /
   (0x2800 / bpc)), 1 to 64; partition_start_offset = bpc - LV start mod
   bpc (0 when that is bpc); partition_size = ceil(cyls / zones) cylinders;
