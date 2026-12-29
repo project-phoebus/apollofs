@@ -403,6 +403,7 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 		e.Header.ObjectUID = gen.Next()
 		e.Header.DirectoryUID = parent
 		e.Header.CurrentLength, e.Header.BlocksUsed = 0, 0
+		e.Header.RefCount = 1
 		x, err := v.VTOC.AllocateEntry(e, hint)
 		if err != nil {
 			return nil, err
@@ -456,6 +457,7 @@ func Format(path string, opt FormatOptions) (*Volume, error) {
 	t := util.ClockBytes(opt.Now)
 	pf.Header.DTM, pf.Header.DTU, pf.Header.DTV, pf.Header.DTA = t, t, t, t
 	pf.Header.ObjectUID = gen.Next()
+	pf.Header.RefCount = 1
 	pfx, err := v.VTOC.AllocateEntry(pf, root.X.BlockDAddr())
 	if err != nil {
 		return nil, err
@@ -538,9 +540,9 @@ func (v *Volume) InstallSysboot(data []byte, attrs *Attrs) error {
 		}
 	}
 	if attrs != nil {
-		u, dirp := e.Header.ObjectUID, e.Header.DirectoryUID
+		u, dirp, refs := e.Header.ObjectUID, e.Header.DirectoryUID, e.Header.RefCount
 		e.SetAttrs(*attrs)
-		e.Header.ObjectUID, e.Header.DirectoryUID = u, dirp
+		e.Header.ObjectUID, e.Header.DirectoryUID, e.Header.RefCount = u, dirp, refs
 		e.Header.Flags |= fs.VTOCEFlagInUse
 	}
 	// whatever the source file's type was (the SR10.2 tape records sysboot

@@ -195,6 +195,9 @@ func (nm *NamingManager) newVTOCE(attrs *Attrs, dir bool, parent uid.UID) *fs.VT
 	e.Header.ObjectUID = nm.v.NewUID()
 	e.Header.DirectoryUID = parent
 	e.Header.CurrentLength, e.Header.BlocksUsed = 0, 0
+	// one name; an attribute image from another volume carries that
+	// volume's count
+	e.Header.RefCount = 1
 	if dir {
 		e.Header.SystemType = 1
 		e.Header.ObjectTypeDefUID = uid.Empty
@@ -256,6 +259,7 @@ func (nm *NamingManager) restoreDir(p string, u uid.UID, attrs *Attrs, defProt *
 		e.Header.Version = old.Header.Version
 		e.Header.Flags |= fs.VTOCEFlagInUse
 		e.Header.ObjectUID, e.Header.DirectoryUID = old.Header.ObjectUID, old.Header.DirectoryUID
+		e.Header.RefCount = old.Header.RefCount
 		e.Header.CurrentLength, e.Header.BlocksUsed = old.Header.CurrentLength, old.Header.BlocksUsed
 		e.Header.SystemType = 1
 		e.Header.ObjectTypeDefUID = uid.Empty
@@ -314,10 +318,10 @@ func (nm *NamingManager) WriteFile(p string, data []byte, attrs *Attrs, replace 
 			return uid.Empty, fmt.Errorf("%s: %w", p, ErrIsDir)
 		}
 		if attrs != nil {
-			u, dirp := e.Header.ObjectUID, e.Header.DirectoryUID
+			u, dirp, refs := e.Header.ObjectUID, e.Header.DirectoryUID, e.Header.RefCount
 			fm := *e
 			e.SetAttrs(*attrs)
-			e.Header.ObjectUID, e.Header.DirectoryUID = u, dirp
+			e.Header.ObjectUID, e.Header.DirectoryUID, e.Header.RefCount = u, dirp, refs
 			e.Header.Flags |= fs.VTOCEFlagInUse
 			e.Header.CurrentLength, e.Header.BlocksUsed = fm.Header.CurrentLength, fm.Header.BlocksUsed
 		}
@@ -363,7 +367,10 @@ func (nm *NamingManager) CreateLink(p, text string, replace bool) error {
 	return nm.WriteDir(parent)
 }
 
-// Remove deletes a link, a file or an empty directory.
+// Remove deletes a link, a file or an empty directory.  A file with more
+// names than this one (RefCount above 1) only loses the name, as
+// AST_$SET_ATTRIBUTE's sub_refcount and AST_$TRUNCATE's delete leave it;
+// the object and its blocks go with its last name.
 func (nm *NamingManager) Remove(p string) error {
 	parent, name, err := nm.LookupParent(p)
 	if err != nil {
@@ -392,11 +399,18 @@ func (nm *NamingManager) Remove(p string) error {
 				return fmt.Errorf("%s: directory not empty", p)
 			}
 		}
-		if err := nm.v.Files.FreeData(e); err != nil {
-			return err
-		}
-		if err := nm.v.VTOC.FreeEntry(ent.UID); err != nil {
-			return err
+		if !e.IsDirectory() && e.Header.RefCount > 1 {
+			e.Header.RefCount--
+			if err := nm.v.VTOC.PutEntry(x, e); err != nil {
+				return err
+			}
+		} else {
+			if err := nm.v.Files.FreeData(e); err != nil {
+				return err
+			}
+			if err := nm.v.VTOC.FreeEntry(ent.UID); err != nil {
+				return err
+			}
 		}
 	}
 	parent.Entries = append(parent.Entries[:i], parent.Entries[i+1:]...)

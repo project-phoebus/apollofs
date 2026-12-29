@@ -393,3 +393,126 @@ func TestCheckCatchesMisplacedBucketSlot(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, strings.Join(r.Problems, "\n"), "is not on its hash bucket's chain")
 }
+
+// A file with several names (RefCount above 1, as Apollo's install leaves
+// vi, view and edit of ex) loses only the name rm is given; its last name
+// takes the object and its blocks.  New objects count their one name, and
+// a replace keeps the count whatever the attribute image says.
+func TestRemoveOneOfSeveralNames(t *testing.T) {
+	path, v := newTestVolume(t, 8000)
+	_, err := v.Names.Mkdir("/d", nil, nil)
+	require.NoError(t, err)
+	data := bytes.Repeat([]byte{0x5A}, 40*1024)
+	u, err := v.Names.WriteFile("/d/ex", data, nil, false)
+	require.NoError(t, err)
+	e, err := v.Names.Stat("/d/ex")
+	require.NoError(t, err)
+	require.Equal(t, uint16(1), e.Header.RefCount)
+	d, err := v.Names.Stat("/d")
+	require.NoError(t, err)
+	require.Equal(t, uint16(1), d.Header.RefCount)
+	m, fmb, err := v.VTOC.FileMap(e)
+	require.NoError(t, err)
+	owned := append(m, fmb...)
+	require.Len(t, owned, 40+1)
+
+	// a second and third name in the same directory, as Apollo's install makes them
+	dir, err := v.Names.ReadDir(e.Header.DirectoryUID)
+	require.NoError(t, err)
+	for _, n := range []string{"vi", "view"} {
+		dir.Entries = append(dir.Entries, fs.DirEnt{Type: fs.DirEntryObject, Name: []byte(n), UID: u})
+	}
+	require.NoError(t, v.Names.WriteDir(dir))
+	x, err := v.VTOC.GetIndexForUID(u)
+	require.NoError(t, err)
+	e.Header.RefCount = 3
+	require.NoError(t, v.VTOC.PutEntry(x, e))
+
+	// a replace from an attribute image that counts 9 names keeps 3
+	a := Attrs(e.Attrs())
+	binary.BigEndian.PutUint16(a[0x74:], 9)
+	_, err = v.Names.WriteFile("/d/vi", data, &a, true)
+	require.NoError(t, err)
+	require.Equal(t, uint16(3), mustGet(t, v, x).Header.RefCount)
+	requireClean(t, v)
+
+	held := freeSet(v)
+	require.NoError(t, v.Names.Remove("/d/ex"))
+	v = reopen(t, path, v)
+	defer func() { v.Close() }()
+	e, err = v.Names.Stat("/d/vi")
+	require.NoError(t, err)
+	require.Equal(t, u, e.Header.ObjectUID)
+	require.Equal(t, uint16(2), e.Header.RefCount)
+	got, err := v.Files.ReadData(e)
+	require.NoError(t, err)
+	require.Equal(t, data, got)
+	_, err = v.Names.Stat("/d/ex")
+	require.Error(t, err)
+	requireClean(t, v)
+
+	require.NoError(t, v.Names.Remove("/d/view"))
+	require.Equal(t, uint16(1), mustGet(t, v, x).Header.RefCount)
+	require.Equal(t, held, freeSet(v), "no block freed while names remain")
+	require.NoError(t, v.Names.Remove("/d/vi"))
+	_, err = v.VTOC.GetIndexForUID(u)
+	require.Error(t, err)
+	after := freeSet(v)
+	for _, b := range owned {
+		require.True(t, after[b], "block %d still allocated", b)
+	}
+	require.Equal(t, int32(len(after)), v.LV.Label.BATHeader.NumFreeBlocks)
+	requireClean(t, v)
+}
+
+// rm of one of ex's names on a copy of a volume Apollo's install made
+// (APOLLOFS_SR102_VOLUME, the dn3500 SR10.2 image) keeps ex and its other
+// names, one count lower.
+func TestRemoveHardLinkOnApolloVolume(t *testing.T) {
+	src := os.Getenv("APOLLOFS_SR102_VOLUME")
+	if src == "" {
+		t.Skip("set APOLLOFS_SR102_VOLUME to a copy of Apollo's SR10.2 dn3500 image")
+	}
+	b, err := os.ReadFile(src)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "sr102.awd")
+	require.NoError(t, os.WriteFile(path, b, 0o644))
+	b = nil
+
+	v, err := Open(path, true)
+	require.NoError(t, err)
+	ex, err := v.Names.Stat("/bsd4.3/usr/ucb/ex")
+	require.NoError(t, err)
+	require.Equal(t, "c0012345.61473231", ex.Header.ObjectUID.String())
+	require.Equal(t, uint16(7), ex.Header.RefCount)
+	want, err := v.Files.ReadData(ex)
+	require.NoError(t, err)
+	m, fmb, err := v.VTOC.FileMap(ex)
+	require.NoError(t, err)
+	owned := append(m, fmb...)
+
+	require.NoError(t, v.Names.Remove("/bsd4.3/usr/ucb/vi"))
+	v = reopen(t, path, v)
+	defer func() { v.Close() }()
+	_, err = v.Names.Stat("/bsd4.3/usr/ucb/vi")
+	require.Error(t, err)
+	for _, n := range []string{"ex", "view", "edit"} {
+		e, err := v.Names.Stat("/bsd4.3/usr/ucb/" + n)
+		require.NoError(t, err, n)
+		require.Equal(t, ex.Header.ObjectUID, e.Header.ObjectUID, n)
+		require.Equal(t, uint16(6), e.Header.RefCount, n)
+		got, err := v.Files.ReadData(e)
+		require.NoError(t, err)
+		require.Equal(t, want, got, n)
+	}
+	// the directory may repack into fewer pages; ex keeps every block
+	free := freeSet(v)
+	for _, d := range owned {
+		require.False(t, free[d], "ex's block %d freed", d)
+	}
+	e, err := v.Names.Stat("/bsd4.3/usr/ucb/ex")
+	require.NoError(t, err)
+	m2, fmb2, err := v.VTOC.FileMap(e)
+	require.NoError(t, err)
+	require.Equal(t, owned, append(m2, fmb2...))
+}
