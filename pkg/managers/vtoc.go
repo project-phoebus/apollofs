@@ -289,11 +289,21 @@ func (vm *VTOCManager) allocVTOCESlot(hint fs.DAddr) (fs.VTOCX, error) {
 		}
 	}
 	var blk fs.DAddr
-	if part >= 0 {
-		blk = fs.DAddr(l.Partitions[part].StatusVTOCE & 0xFFFFFF)
-	}
 	var b *fs.Block
-	if blk == 0 {
+	if part >= 0 {
+		head := fs.DAddr(l.Partitions[part].StatusVTOCE & 0xFFFFFF)
+		if head != 0 {
+			var err error
+			if b, blk, err = vm.roomyVTOCEBlock(head); err != nil {
+				return 0, err
+			}
+			if blk != head {
+				// full blocks a cut-short dismount left at the head
+				l.Partitions[part].StatusVTOCE = l.Partitions[part].StatusVTOCE&0xFF000000 | uint32(blk)
+			}
+		}
+	}
+	if b == nil {
 		nb, err := vm.bat.Allocate(hint)
 		if err != nil {
 			return 0, err
@@ -305,27 +315,21 @@ func (vm *VTOCManager) allocVTOCESlot(hint fs.DAddr) (fs.VTOCX, error) {
 		if part >= 0 {
 			l.Partitions[part].StatusVTOCE = l.Partitions[part].StatusVTOCE&0xFF000000 | uint32(blk)
 		}
-	} else {
-		var err error
-		if b, err = vm.lvol.ReadBlock(blk); err != nil {
-			return 0, err
-		}
 	}
-	idx := -1
-	for k := 0; k < vtocesPerBlock; k++ {
-		o := vtoceBlockEntryOff + k*vtoceSize
-		if binary.BigEndian.Uint16(b.Data[o+2:])&fs.VTOCEFlagInUse == 0 {
-			idx = k
-			break
-		}
-	}
+	idx, inUse := vtoceBlockSlots(b)
 	if idx < 0 {
 		return 0, fmt.Errorf("VTOCE block %d has no free entry", blk)
 	}
-	count := binary.BigEndian.Uint16(b.Data[4:]) + 1
+	// the count from the entries in use: BAT_$ALLOC_VTOCE adds one to the
+	// header's, which a damaged volume can have wrong
+	count := uint16(inUse + 1)
 	binary.BigEndian.PutUint16(b.Data[4:], count)
 	if count >= vtocesPerBlock && part >= 0 {
-		l.Partitions[part].StatusVTOCE = l.Partitions[part].StatusVTOCE&0xFF000000 | binary.BigEndian.Uint32(b.Data[0:])
+		next := binary.BigEndian.Uint32(b.Data[0:])
+		if fs.DAddr(next) == blk {
+			next = 0
+		}
+		l.Partitions[part].StatusVTOCE = l.Partitions[part].StatusVTOCE&0xFF000000 | next
 	}
 	// reserve the slot so a second allocation before the caller writes it
 	// does not hand it out again
@@ -335,6 +339,45 @@ func (vm *VTOCManager) allocVTOCESlot(hint fs.DAddr) (fs.VTOCX, error) {
 		return 0, err
 	}
 	return fs.NewVTOCX(blk, idx), nil
+}
+
+// vtoceBlockSlots returns a VTOCE block's first free slot (-1 if none) and
+// how many are in use.
+func vtoceBlockSlots(b *fs.Block) (free, inUse int) {
+	free = -1
+	for k := 0; k < vtocesPerBlock; k++ {
+		o := vtoceBlockEntryOff + k*vtoceSize
+		if binary.BigEndian.Uint16(b.Data[o+2:])&fs.VTOCEFlagInUse != 0 {
+			inUse++
+		} else if free < 0 {
+			free = k
+		}
+	}
+	return free, inUse
+}
+
+// roomyVTOCEBlock follows a partition's chain of VTOCE blocks from head to
+// the first with a free slot.  On a volume the kernel did not dismount the
+// head can be full, or chain to itself; the walk stops at a loop or a block
+// that is not a VTOCE block, and a nil block means none has room (the
+// caller starts a new one, as BAT_$ALLOC_VTOCE does for an empty chain).
+func (vm *VTOCManager) roomyVTOCEBlock(head fs.DAddr) (*fs.Block, fs.DAddr, error) {
+	visited := map[fs.DAddr]bool{}
+	for d := head; d != 0 && !visited[d]; {
+		visited[d] = true
+		b, err := vm.lvol.ReadBlock(d)
+		if err != nil {
+			return nil, 0, err
+		}
+		if binary.BigEndian.Uint32(b.Data[0x3F8:]) != vtoceBlockMagic || fs.DAddr(binary.BigEndian.Uint32(b.Data[0x3FC:])) != d {
+			return nil, 0, nil
+		}
+		if free, _ := vtoceBlockSlots(b); free >= 0 {
+			return b, d, nil
+		}
+		d = fs.DAddr(binary.BigEndian.Uint32(b.Data[0:]))
+	}
+	return nil, 0, nil
 }
 
 // AllocateEntry stores a new VTOCE for e.Header.ObjectUID near hint and

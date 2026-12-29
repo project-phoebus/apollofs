@@ -617,3 +617,64 @@ func mustResolve(t *testing.T, v *Volume, p string) uid.UID {
 	require.NoError(t, err)
 	return u
 }
+
+// A partition whose VTOCE chain starts at a full block that chains to
+// itself (a volume the kernel did not dismount: the label's chain is older
+// than the block) still takes new objects: the allocator steps past full
+// blocks and, finding none with room, starts a new one.  A header count the
+// entries in use contradict is put right.
+func TestAllocateEntryPastFullChainHead(t *testing.T) {
+	path, v := newTestVolume(t, 8000)
+	_, err := v.Names.Mkdir("/d", nil, nil)
+	require.NoError(t, err)
+	var head fs.DAddr
+	for i := 0; ; i++ {
+		u, err := v.Names.WriteFile(fmt.Sprintf("/d/f%d", i), []byte("x"), nil, false)
+		require.NoError(t, err)
+		x, err := v.VTOC.GetIndexForUID(u)
+		require.NoError(t, err)
+		if head == 0 {
+			head = x.BlockDAddr()
+		}
+		b, err := v.LV.ReadBlock(head)
+		require.NoError(t, err)
+		full := true
+		for k := 0; k < vtocesPerBlock; k++ {
+			if binary.BigEndian.Uint16(b.Data[vtoceBlockEntryOff+k*vtoceSize+2:])&fs.VTOCEFlagInUse == 0 {
+				full = false
+			}
+		}
+		if full {
+			break
+		}
+		require.Less(t, i, 3)
+	}
+	p := v.BAT.PartitionIndex(head)
+	require.GreaterOrEqual(t, p, 0)
+	l := &v.LV.Label
+	b, err := v.LV.ReadBlock(head)
+	require.NoError(t, err)
+	binary.BigEndian.PutUint32(b.Data[0:], uint32(head)) // next: itself
+	require.NoError(t, v.LV.WriteBlock(head, b))
+	l.Partitions[p].StatusVTOCE = l.Partitions[p].StatusVTOCE&0xFF000000 | uint32(head)
+	v = reopen(t, path, v)
+	defer func() { v.Close() }()
+
+	u, err := v.Names.WriteFile("/d/salvol", []byte("salvol"), nil, false)
+	require.NoError(t, err)
+	x, err := v.VTOC.GetIndexForUID(u)
+	require.NoError(t, err)
+	require.NotEqual(t, head, x.BlockDAddr())
+	chain := fs.DAddr(v.LV.Label.Partitions[p].StatusVTOCE & 0xFFFFFF)
+	require.Equal(t, x.BlockDAddr(), chain)
+	requireClean(t, v)
+
+	// a block with room but a header count of 42
+	b, err = v.LV.ReadBlock(chain)
+	require.NoError(t, err)
+	binary.BigEndian.PutUint16(b.Data[4:], 42)
+	require.NoError(t, v.LV.WriteBlock(chain, b))
+	_, err = v.Names.WriteFile("/d/salvol2", []byte("2"), nil, false)
+	require.NoError(t, err)
+	requireClean(t, v)
+}
