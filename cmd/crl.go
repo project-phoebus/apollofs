@@ -11,6 +11,7 @@ var crlReplace bool
 func init() {
 	rootCmd.AddCommand(crlCommand)
 	rootCmd.AddCommand(rmCommand)
+	rootCmd.AddCommand(lnCommand)
 	crlCommand.Flags().BoolVarP(&crlReplace, "replace", "r", false, "replace an existing link")
 }
 
@@ -41,6 +42,23 @@ var rmCommand = &cobra.Command{
 			return err
 		}
 		if err := v.Names.Remove(args[0]); err != nil {
+			v.Close()
+			return err
+		}
+		return v.Close()
+	},
+}
+
+var lnCommand = &cobra.Command{
+	Use:   "ln existing new",
+	Short: "Give a file a second name (a hard link): same UID, its reference count one up",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		v, err := managers.Open(diskImage, true)
+		if err != nil {
+			return err
+		}
+		if err := v.Names.Link(args[0], args[1]); err != nil {
 			v.Close()
 			return err
 		}

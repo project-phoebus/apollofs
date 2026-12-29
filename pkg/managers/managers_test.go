@@ -515,4 +515,105 @@ func TestRemoveHardLinkOnApolloVolume(t *testing.T) {
 	m2, fmb2, err := v.VTOC.FileMap(e)
 	require.NoError(t, err)
 	require.Equal(t, owned, append(m2, fmb2...))
+
+	// and ln puts a name back: 7 again, and check finds every count right
+	require.NoError(t, v.Names.Link("/bsd4.3/usr/ucb/ex", "/bsd4.3/usr/ucb/vi"))
+	e, err = v.Names.Stat("/bsd4.3/usr/ucb/vi")
+	require.NoError(t, err)
+	require.Equal(t, ex.Header.ObjectUID, e.Header.ObjectUID)
+	require.Equal(t, uint16(7), e.Header.RefCount)
+	r, err := v.Check()
+	require.NoError(t, err)
+	for _, p := range r.Problems {
+		require.NotContains(t, p, "RefCount")
+		require.False(t, strings.HasPrefix(p, "/bsd4.3/usr/ucb/"), p)
+	}
+}
+
+// ln gives a file another name: one UID, RefCount one up; check counts the
+// names, rm takes them one at a time, and copyin -r through any name keeps
+// the object and its count.
+func TestLink(t *testing.T) {
+	path, v := newTestVolume(t, 8000)
+	for _, d := range []string{"/a", "/b"} {
+		_, err := v.Names.Mkdir(d, nil, nil)
+		require.NoError(t, err)
+	}
+	u, err := v.Names.WriteFile("/a/ex", []byte("ex"), nil, false)
+	require.NoError(t, err)
+	require.NoError(t, v.Names.Link("/a/ex", "/a/vi"))
+	require.NoError(t, v.Names.Link("/a/vi", "/b/view")) // through another name, in another directory
+	require.ErrorIs(t, v.Names.Link("/a/ex", "/b/view"), ErrExists)
+	require.ErrorIs(t, v.Names.Link("/a", "/b/a"), ErrIsDir)
+	require.NoError(t, v.Names.CreateLink("/a/soft", "/a/ex", false))
+	require.Error(t, v.Names.Link("/a/soft", "/b/soft"))
+	v = reopen(t, path, v)
+	defer func() { v.Close() }()
+	for _, n := range []string{"/a/ex", "/a/vi", "/b/view"} {
+		e, err := v.Names.Stat(n)
+		require.NoError(t, err, n)
+		require.Equal(t, u, e.Header.ObjectUID, n)
+		require.Equal(t, uint16(3), e.Header.RefCount, n)
+	}
+	r := requireClean(t, v)
+	require.Equal(t, 2, r.ExtraNames)
+
+	// copyin -r through one name: every name sees it, the count stays
+	a := DefaultFileAttrs
+	_, err = v.Names.WriteFile("/b/view", []byte("new ex"), &a, true)
+	require.NoError(t, err)
+	e, err := v.Names.Stat("/a/ex")
+	require.NoError(t, err)
+	require.Equal(t, uint16(3), e.Header.RefCount)
+	got, err := v.Files.ReadData(e)
+	require.NoError(t, err)
+	require.Equal(t, []byte("new ex"), got)
+	requireClean(t, v)
+
+	// a wrong count is a problem; 0 for one name (older apollofs) a notice
+	x, err := v.VTOC.GetIndexForUID(u)
+	require.NoError(t, err)
+	e.Header.RefCount = 2
+	require.NoError(t, v.VTOC.PutEntry(x, e))
+	r, err = v.Check()
+	require.NoError(t, err)
+	require.Equal(t, []string{"/a/ex: RefCount 2 but 3 names"}, r.Problems)
+	e.Header.RefCount = 3
+	require.NoError(t, v.VTOC.PutEntry(x, e))
+
+	for _, n := range []string{"/a/ex", "/b/view"} {
+		require.NoError(t, v.Names.Remove(n))
+		requireClean(t, v)
+	}
+	_, err = v.Names.Stat("/a/vi")
+	require.NoError(t, err) // its parent pointer still names /a, where vi is
+	require.NoError(t, v.Names.Remove("/a/vi"))
+	_, err = v.VTOC.GetIndexForUID(u)
+	require.Error(t, err)
+
+	old, err := v.Names.WriteFile("/a/old", []byte("old"), nil, false)
+	require.NoError(t, err)
+	x, err = v.VTOC.GetIndexForUID(old)
+	require.NoError(t, err)
+	e = mustGet(t, v, x)
+	e.Header.RefCount = 0
+	require.NoError(t, v.VTOC.PutEntry(x, e))
+	dx, err := v.VTOC.GetIndexForUID(mustResolve(t, v, "/b"))
+	require.NoError(t, err)
+	de := mustGet(t, v, dx)
+	de.Header.RefCount = 0
+	require.NoError(t, v.VTOC.PutEntry(dx, de))
+	r = requireClean(t, v)
+	require.Equal(t, 2, r.UncountedNames)
+	require.NoError(t, v.Names.Link("/a/old", "/b/old")) // 0 counts as its one name
+	require.Equal(t, uint16(2), mustGet(t, v, x).Header.RefCount)
+	r = requireClean(t, v)
+	require.Equal(t, 1, r.UncountedNames) // /b
+}
+
+func mustResolve(t *testing.T, v *Volume, p string) uid.UID {
+	t.Helper()
+	u, err := v.Names.Resolve(p)
+	require.NoError(t, err)
+	return u
 }

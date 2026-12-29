@@ -27,7 +27,17 @@ Sources: the kernel reconstruction in domainos-archeology/source/domain_os
   by hashing the UID (hash type 2); VTOCE blocks hold 3 x 0x150-byte
   VTOCEs (magic 0xFEDCA984); BAT partitions remember their current VTOCE
   block.  VTOCE bytes 0x00..0x77 are exactly what an rbak tape stores per
-  object, so tape attributes are copied verbatim.
+  object, so tape attributes are copied verbatim, but for the reference
+  count at 0x74.
+- Several names, one object: Apollo's install catalogs a file under more
+  than one name (ex, vi, view, edit, vedit, e and its /install copy share
+  one UID) with ordinary object entries, and the VTOCE's reference count
+  (0x74) counts them.  On the SR10.2 dn3500 volume every file's count is
+  its number of names and every directory's, the paging file's and
+  sysboot's is 1.  Removing a name lowers the count (AST_$SET_ATTRIBUTE's
+  sub_refcount); the object goes with its last name.  The parent pointer
+  names one of those directories.  apollofs ln, rm and check
+  keep and check these counts; a tape's or --like's count is not copied.
 - Directories: B-tree pages (see pkg/fs/dirpage.go), "\0" sentinel, entries
   sorted by unsigned bytes; "//" catalogues "/" as node_<id> (hard-link
   entry); "/"'s parent is the canned root UID 0x308.

@@ -24,6 +24,12 @@ func Check(diskImage string) error {
 	l := v.LV.Label.BATHeader
 	fmt.Printf("%d objects (%d directories), %d links, %d blocks in use, %d of %d free\n",
 		r.Objects, r.Dirs, r.Links, r.BlocksInUse, l.NumFreeBlocks, l.NumBlocksRepresented)
+	if r.ExtraNames > 0 {
+		fmt.Printf("%d extra names of objects with more than one\n", r.ExtraNames)
+	}
+	if r.UncountedNames > 0 {
+		fmt.Printf("note: %d objects have RefCount 0 for their one name (written before apollofs counted names; ln takes 0 as 1)\n", r.UncountedNames)
+	}
 	if len(r.Problems) > 0 {
 		return fmt.Errorf("%d problems", len(r.Problems))
 	}

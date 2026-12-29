@@ -367,6 +367,62 @@ func (nm *NamingManager) CreateLink(p, text string, replace bool) error {
 	return nm.WriteDir(parent)
 }
 
+// maxRefCount is the most names AST_$SET_ATTRIBUTE's add_refcount lets an
+// object have.
+const maxRefCount = 65525
+
+// Link gives the file existing a second name, newp (a hard link, as
+// Apollo's install leaves vi, view and edit of ex): a directory entry for
+// the same UID, and the object's RefCount one higher.  The object keeps its
+// parent pointer.  Directories and soft links cannot be linked.
+func (nm *NamingManager) Link(existing, newp string) error {
+	eparent, ename, err := nm.LookupParent(existing)
+	if err != nil {
+		return err
+	}
+	ent := eparent.Lookup(ename)
+	if ent == nil {
+		return fmt.Errorf("%s: %w", existing, errNotFound)
+	}
+	if ent.Type != fs.DirEntryObject {
+		return fmt.Errorf("%s: not a file (a soft link?)", existing)
+	}
+	u := ent.UID
+	x, err := nm.v.VTOC.GetIndexForUID(u)
+	if err != nil {
+		return err
+	}
+	e, err := nm.v.VTOC.GetEntry(x)
+	if err != nil {
+		return err
+	}
+	if e.IsDirectory() {
+		return fmt.Errorf("%s: %w", existing, ErrIsDir)
+	}
+	parent, name, err := nm.LookupParent(newp)
+	if err != nil {
+		return err
+	}
+	if parent.Lookup(name) != nil {
+		return fmt.Errorf("%s: %w", newp, ErrExists)
+	}
+	refs := e.Header.RefCount
+	if refs == 0 { // written by an apollofs that did not count names
+		refs = 1
+	}
+	if refs >= maxRefCount {
+		return fmt.Errorf("%s: already %d names", existing, refs)
+	}
+	// the count first: interrupted, the object has a name too few, never
+	// one too many to be freed under
+	e.Header.RefCount = refs + 1
+	if err := nm.v.VTOC.PutEntry(x, e); err != nil {
+		return err
+	}
+	parent.Entries = append(parent.Entries, fs.DirEnt{Type: fs.DirEntryObject, Name: []byte(name), UID: u})
+	return nm.WriteDir(parent)
+}
+
 // Remove deletes a link, a file or an empty directory.  A file with more
 // names than this one (RefCount above 1) only loses the name, as
 // AST_$SET_ATTRIBUTE's sub_refcount and AST_$TRUNCATE's delete leave it;

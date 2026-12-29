@@ -27,6 +27,7 @@ Available Commands:
   info        Dump information about filesystem structures
   invol       Initialize a disk image (PV/LV labels, BAT, VTOC, / and //)
   list        List files/directories in the disk image (similar to 'ls' in the host)
+  ln          Give a file a second name (a hard link): same UID, its reference count one up
   mkdir       Create a directory in the disk image (similar to 'mkdir' in the host)
   rm          Delete a file, a link or an empty directory
 

@@ -13,6 +13,7 @@ import (
 type CheckReport struct {
 	Objects, Dirs, Links int
 	ExtraNames           int // objects catalogued under more than one name
+	UncountedNames       int // one-name files and directories with RefCount 0 (apollofs before names were counted)
 	BlocksInUse          int
 	Problems             []string
 }
@@ -24,7 +25,9 @@ func (r *CheckReport) problem(f string, a ...any) {
 // Check walks the volume from "/" and "//" and cross-checks the VTOC
 // buckets, every VTOCE's file map and block headers (a SCSI volume has
 // none), directory pages and parent pointers, and the BAT bitmap, partition
-// counts and free count.
+// counts and free count.  Each object's RefCount is compared with the names
+// it is catalogued under (a file counts its names, a directory 1), and its
+// parent pointer must name one of the directories that hold it.
 func (v *Volume) Check() (*CheckReport, error) {
 	r := &CheckReport{}
 	owner := map[fs.DAddr]string{}
@@ -134,6 +137,21 @@ func (v *Volume) Check() (*CheckReport, error) {
 	}
 
 	seen := map[uid.UID]bool{}
+	names := map[uid.UID]int{}                // directory entries naming each object
+	parents := map[uid.UID]map[uid.UID]bool{} // the directories those entries are in
+	firstName := map[uid.UID]string{}
+	note := func(u, parent uid.UID, p string) {
+		names[u]++
+		if firstName[u] == "" {
+			firstName[u] = p
+		}
+		if parent != uid.Empty {
+			if parents[u] == nil {
+				parents[u] = map[uid.UID]bool{}
+			}
+			parents[u][parent] = true
+		}
+	}
 	var walk func(u uid.UID, parent uid.UID, p string, depth int)
 	checkObject := func(u uid.UID, parent uid.UID, p string) *fs.VTOCE {
 		x, ok := slots[u]
@@ -159,9 +177,6 @@ func (v *Volume) Check() (*CheckReport, error) {
 			}
 			r.ExtraNames++
 			return nil
-		}
-		if parent != uid.Empty && e.Header.DirectoryUID != parent {
-			r.problem("%s: parent pointer %v, catalogued in %v", p, e.Header.DirectoryUID, parent)
 		}
 		seen[u] = true
 		m, fmb, err := v.VTOC.FileMap(e)
@@ -229,8 +244,10 @@ func (v *Volume) Check() (*CheckReport, error) {
 					r.problem("%s: too deep", name)
 					continue
 				}
+				note(ent.UID, u, name)
 				walk(ent.UID, u, name, depth+1)
 			case fs.DirEntryHardLink:
+				note(ent.UID, uid.Empty, name)
 				if !seen[ent.UID] {
 					walk(ent.UID, uid.Empty, name, depth+1)
 				}
@@ -259,6 +276,35 @@ func (v *Volume) Check() (*CheckReport, error) {
 			r.problem("sysboot VTOCX %v does not name a sysboot object", x)
 		}
 	}
+	// reference counts and parent pointers, over every name found
+	var counted []uid.UID
+	for u := range names {
+		if seen[u] {
+			counted = append(counted, u)
+		}
+	}
+	sort.Slice(counted, func(i, j int) bool { return firstName[counted[i]] < firstName[counted[j]] })
+	for _, u := range counted {
+		e, err := v.VTOC.GetEntry(slots[u])
+		if err != nil {
+			continue
+		}
+		p, n, refs := firstName[u], names[u], int(e.Header.RefCount)
+		switch {
+		case refs == 0 && (n == 1 || e.IsDirectory()):
+			r.UncountedNames++
+		case e.IsDirectory():
+			if refs != 1 {
+				r.problem("%s: directory RefCount %d, want 1", p, refs)
+			}
+		case refs != n:
+			r.problem("%s: RefCount %d but %d names", p, refs, n)
+		}
+		if ps := parents[u]; len(ps) > 0 && !ps[e.Header.DirectoryUID] {
+			r.problem("%s: parent pointer %v names none of its %d directories", p, e.Header.DirectoryUID, len(ps))
+		}
+	}
+
 	var orphans []string
 	for u := range slots {
 		if !seen[u] {
