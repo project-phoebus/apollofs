@@ -678,3 +678,42 @@ func TestAllocateEntryPastFullChainHead(t *testing.T) {
 	require.NoError(t, err)
 	requireClean(t, v)
 }
+
+// A page whose file-map entry has bit 31 set was reserved but never written
+// (the kernel stopped first): it reads as zeros, whatever the block holds,
+// in the VTOCE's own map and in a file-map block; check counts it and still
+// owns its block; rm frees it.
+func TestReservedPagesReadAsZeros(t *testing.T) {
+	_, v := newTestVolume(t, 8000)
+	defer v.Close()
+	data := bytes.Repeat([]byte{0xEE}, 40*1024) // 32 direct pages, 8 through a level-1 block
+	u, err := v.Names.WriteFile("/f", data, nil, false)
+	require.NoError(t, err)
+	x, err := v.VTOC.GetIndexForUID(u)
+	require.NoError(t, err)
+	e := mustGet(t, v, x)
+	e.FileMap0[3] |= 0x80000000
+	require.NoError(t, v.VTOC.PutEntry(x, e))
+	fm1 := e.FileMap1Ptr & 0x7FFFFFFF
+	b, err := v.LV.ReadBlock(fm1)
+	require.NoError(t, err)
+	d := binary.BigEndian.Uint32(b.Data[2*4:]) // page 34
+	binary.BigEndian.PutUint32(b.Data[2*4:], d|0x80000000)
+	require.NoError(t, v.LV.WriteBlock(fm1, b))
+
+	got, err := v.Files.ReadData(mustGet(t, v, x))
+	require.NoError(t, err)
+	want := append([]byte(nil), data...)
+	copy(want[3*1024:4*1024], make([]byte, 1024))
+	copy(want[34*1024:35*1024], make([]byte, 1024))
+	require.Equal(t, want, got)
+
+	r := requireClean(t, v)
+	require.Equal(t, 2, r.ReservedPages)
+	before := freeSet(v)
+	require.NoError(t, v.Names.Remove("/f"))
+	after := freeSet(v)
+	require.Equal(t, len(before)+41, len(after))
+	require.True(t, after[fs.DAddr(d)])
+	requireClean(t, v)
+}

@@ -38,6 +38,19 @@ Sources: the kernel reconstruction in domainos-archeology/source/domain_os
   sub_refcount); the object goes with its last name.  The parent pointer
   names one of those directories.  apollofs ln, rm and check
   keep and check these counts; a tape's or --like's count is not copied.
+- A volume stopped without a dismount (power cut, killed emulator):
+  - A file-map entry with bit 31 set is a page the kernel gave a block but
+    had not written yet (ast_$update_aste).  Domain/OS reads it as zeros;
+    the block holds whatever it held before.  apollofs copyout reads zeros
+    and check counts such pages, still owning their blocks.
+  - A partition's VTOCE chain in the label can be older than its blocks.
+    BAT_$ALLOC_VTOCE takes a block off the chain only when its count
+    becomes exactly 3, and VTOC_$TRUNCATE puts it back (next := chain) only
+    when its count becomes exactly 2, so a full block can stay the head.
+    Freeing one of its entries then chains it to itself, and every later
+    allocation there fails but still counts (source's damaged5.hd: block
+    100700, count 42).  Apollo's salvol rebuilds the chains; apollofs's
+    allocator steps past full blocks and otherwise starts a new one.
 - Directories: B-tree pages (see pkg/fs/dirpage.go), "\0" sentinel, entries
   sorted by unsigned bytes; "//" catalogues "/" as node_<id> (hard-link
   entry); "/"'s parent is the canned root UID 0x308.

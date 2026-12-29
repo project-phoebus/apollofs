@@ -14,6 +14,7 @@ type CheckReport struct {
 	Objects, Dirs, Links int
 	ExtraNames           int // objects catalogued under more than one name
 	UncountedNames       int // one-name files and directories with RefCount 0 (apollofs before names were counted)
+	ReservedPages        int // pages reserved but not written (file-map bit 31; read as zeros)
 	BlocksInUse          int
 	Problems             []string
 }
@@ -179,11 +180,12 @@ func (v *Volume) Check() (*CheckReport, error) {
 			return nil
 		}
 		seen[u] = true
-		m, fmb, err := v.VTOC.FileMap(e)
+		m, reserved, fmb, err := v.VTOC.FileMapReserved(e)
 		if err != nil {
 			r.problem("%s: file map: %v", p, err)
 			return e
 		}
+		r.ReservedPages += len(reserved)
 		pages := (int(e.Header.CurrentLength) + 1023) / 1024
 		used := len(fmb)
 		for i, d := range m {
@@ -197,6 +199,9 @@ func (v *Volume) Check() (*CheckReport, error) {
 				}
 			} else {
 				claim(d, p)
+			}
+			if reserved[i] {
+				continue // never written: the block holds what it held before
 			}
 			b, err := v.LV.ReadBlock(d)
 			if err != nil {

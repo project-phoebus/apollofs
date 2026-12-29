@@ -28,9 +28,10 @@ const (
 
 func NewFileManager(v *Volume) *FileManager { return &FileManager{v: v} }
 
-// ReadData returns an object's contents (CurrentLength bytes).
+// ReadData returns an object's contents (CurrentLength bytes).  A page the
+// kernel reserved but did not write is zeros, as Domain/OS reads it.
 func (fm *FileManager) ReadData(e *fs.VTOCE) ([]byte, error) {
-	m, _, err := fm.v.VTOC.FileMap(e)
+	m, reserved, _, err := fm.v.VTOC.FileMapReserved(e)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +42,7 @@ func (fm *FileManager) ReadData(e *fs.VTOCE) ([]byte, error) {
 		if remaining < n {
 			n = remaining
 		}
-		if d == 0 {
+		if d == 0 || reserved[i] {
 			out = append(out, make([]byte, n)...)
 		} else {
 			b, err := fm.v.LV.ReadBlock(d)

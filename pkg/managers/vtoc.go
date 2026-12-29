@@ -459,21 +459,39 @@ func (vm VTOCManager) GetFMBlocks(e *fs.VTOCE) ([]fs.DAddr, error) {
 }
 
 // FileMap returns one daddr per logical page (0 for a hole, flag bit 31
-// masked off) and the daddrs of the file-map blocks themselves.  The map is
+// masked off: see FileMapReserved) and the daddrs of the file-map blocks
+// themselves.  The map is
 // walked whole, the way VTOCE_$TRUNCATE frees it, so blocks past
 // CurrentLength (which the kernel can leave behind) are returned too; the
 // page list covers at least CurrentLength.
 func (vm VTOCManager) FileMap(e *fs.VTOCE) ([]fs.DAddr, []fs.DAddr, error) {
+	m, _, fmb, err := vm.FileMapReserved(e)
+	return m, fmb, err
+}
+
+// reservedPage is the file-map flag of a page the kernel has given a block
+// but not written yet (ast_$update_aste): Domain/OS reads it as zeros, and
+// the block still holds whatever it held before.
+const reservedPage = 0x80000000
+
+// FileMapReserved is FileMap, and also the pages whose map entry has the
+// reserved flag (bit 31).  Their blocks are allocated (BAT, ownership), but
+// their contents are zeros.
+func (vm VTOCManager) FileMapReserved(e *fs.VTOCE) ([]fs.DAddr, map[int]bool, []fs.DAddr, error) {
 	pages := int((e.Header.CurrentLength + 1023) / 1024)
 	var out, fmBlocks []fs.DAddr
-	set := func(page int, d fs.DAddr) {
+	reserved := map[int]bool{}
+	set := func(page int, raw fs.DAddr) {
 		for len(out) <= page {
 			out = append(out, 0)
 		}
-		out[page] = d
+		out[page] = raw & 0x7FFFFFFF
+		if raw&reservedPage != 0 {
+			reserved[page] = true
+		}
 	}
 	for i, d := range e.FileMap0 {
-		if d &= 0x7FFFFFFF; d != 0 {
+		if d&0x7FFFFFFF != 0 {
 			set(i, d)
 		}
 	}
@@ -498,13 +516,13 @@ func (vm VTOCManager) FileMap(e *fs.VTOCE) ([]fs.DAddr, []fs.DAddr, error) {
 			span *= 256
 		}
 		for i := 0; i < 256; i++ {
-			c := fs.DAddr(binary.BigEndian.Uint32(b.Data[i*4:])) & 0x7FFFFFFF
-			if c == 0 {
+			c := fs.DAddr(binary.BigEndian.Uint32(b.Data[i*4:]))
+			if c&0x7FFFFFFF == 0 {
 				continue
 			}
 			if level == 1 {
 				set(first+i, c)
-			} else if err := walk(level-1, c, first+i*span); err != nil {
+			} else if err := walk(level-1, c&0x7FFFFFFF, first+i*span); err != nil {
 				return err
 			}
 		}
@@ -513,7 +531,7 @@ func (vm VTOCManager) FileMap(e *fs.VTOCE) ([]fs.DAddr, []fs.DAddr, error) {
 	first := 32
 	for level, d := range []fs.DAddr{e.FileMap1Ptr, e.FileMap2Ptr, e.FileMap3Ptr} {
 		if err := walk(level+1, d, first); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		span := 256
 		for i := 0; i < level; i++ {
@@ -524,5 +542,5 @@ func (vm VTOCManager) FileMap(e *fs.VTOCE) ([]fs.DAddr, []fs.DAddr, error) {
 	for len(out) < pages {
 		out = append(out, 0)
 	}
-	return out, fmBlocks, nil
+	return out, reserved, fmBlocks, nil
 }
