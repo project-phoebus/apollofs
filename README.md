@@ -30,6 +30,7 @@ Available Commands:
   ln          Give a file a second name (a hard link): same UID, its reference count one up
   mkdir       Create a directory in the disk image (similar to 'mkdir' in the host)
   rm          Delete a file, a link or an empty directory
+  subsys-mgr  Make a file a manager of a protected subsystem (like /com/subs path subsystem -mgr): an ACL object at VTOCE 0x88, and w out of its rights
 
 Flags:
   -d, --debug              Enable debug output
@@ -49,6 +50,7 @@ Building a volume from scratch (see NOTES.md and scripts/build_sr10.2_dn300.sh):
 % apollofs -i new.awd copyin -t coff libc /lib/libc       # or -a <attribute image from ctindex>
 % apollofs -i new.awd copyin --replace -t coff libc /lib/libc
 % apollofs -i new.awd crl /tmp '`node_data/tmp'
+% apollofs -i new.awd subsys-mgr /com/login                # a manager of login, as Apollo's install marks it
 % apollofs -i new.awd check
 ```
 

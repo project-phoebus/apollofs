@@ -27,6 +27,9 @@ func Check(diskImage string) error {
 	if r.ExtraNames > 0 {
 		fmt.Printf("%d extra names of objects with more than one\n", r.ExtraNames)
 	}
+	if r.ACLs > 0 {
+		fmt.Printf("%d extended ACL objects (unnamed, held at VTOCE 0x88)\n", r.ACLs)
+	}
 	if r.ReservedPages > 0 {
 		fmt.Printf("note: %d pages reserved but never written (the kernel stopped first); they read as zeros\n", r.ReservedPages)
 	}

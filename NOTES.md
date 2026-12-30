@@ -38,6 +38,26 @@ Sources: the kernel reconstruction in domainos-archeology/source/domain_os
   sub_refcount); the object goes with its last name.  The parent pointer
   names one of those directories.  apollofs ln, rm and check
   keep and check these counts; a tape's or --like's count is not copied.
+- Extended ACLs and protected subsystems: VTOCE 0x88 holds the UID of an
+  unnamed one-page ACL object (sub type 3, type nil, data block system-type
+  3 << 16, VTOCE flags 0x9800, directory UID the file that holds it,
+  reference count 1).  The kernel (acl_$set_acl, lib/kslib/acl.pas) makes
+  it with the setter's SIDs as person/group/org (Apollo's installer's:
+  0x542 / 0x800048 / 0x800080) and rights 10 10 10 0F; when it checks
+  rights it reads only the page.  The page: version 5 at 0x00,
+  acl_$file_acl (0x600) at 0x02 and 0x1A, the number of entries at 0x0C,
+  the protected subsystem at 0x12, entries of 0x20 bytes (person, group,
+  org UIDs, rights) from 0x34, FEDCA983 at 0x3F8.  A manager of login
+  (/com/login, /sys/subsys/login, /sys/spm/spmlogin,
+  /sys/siologin/siologin) has acl_$login_uid (0x541) at 0x12 and no
+  entries; the kernel also takes w out of the file's four rights bytes.
+  Apollo's SR10.2 dn3500 and SR10.3 dn300 volumes have that form
+  byte for byte.  apollofs subsys-mgr writes it; check follows 0x88 and
+  counts the objects; copyin --like gives the new file a copy of the
+  template's ACL object; copyin -r keeps the file's own (rights from -a
+  or --like may bring w back: run subsys-mgr again, which keeps the
+  object); rm frees it with the file's last name.  -a (a tape's
+  attribute image) carries no ACL: 0x88 is outside 0x00..0x77.
 - A volume stopped without a dismount (power cut, killed emulator):
   - A file-map entry with bit 31 set is a page the kernel gave a block but
     had not written yet (ast_$update_aste).  Domain/OS reads it as zeros;

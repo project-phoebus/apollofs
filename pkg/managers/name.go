@@ -461,6 +461,9 @@ func (nm *NamingManager) Remove(p string) error {
 				return err
 			}
 		} else {
+			if err := nm.releaseACL(e); err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
 			if err := nm.v.Files.FreeData(e); err != nil {
 				return err
 			}

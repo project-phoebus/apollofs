@@ -74,6 +74,14 @@ func CopyIn(diskImage string, src, dest string) error {
 		v.Close()
 		return err
 	}
+	if copyinLike != "" && copyinAttrs == "" {
+		// the template's extended ACL (a subsystem manager's mark): a copy
+		// of its own, unless dest kept one through --replace
+		if err := v.Names.CopyACL(dest, copyinLike); err != nil {
+			v.Close()
+			return err
+		}
+	}
 	if !copyinQuiet {
 		fmt.Printf("%s -> %s (%d bytes)\n", src, dest, len(data))
 	}
@@ -85,8 +93,8 @@ func init() {
 	f := copyInCommand.Flags()
 	f.StringVarP(&copyinAttrs, "attrs", "a", "", "VTOCE attribute image (0x78 bytes hex, as an rbak tape records it)")
 	f.StringVarP(&copyinType, "type", "t", "", "type UID: a name (unstruct, uasc, coff, obj, rec, ...) or hhhhhhhh.llllllll")
-	f.StringVar(&copyinLike, "like", "", "take attributes from this object on the volume")
-	f.BoolVarP(&copyinReplace, "replace", "r", false, "overwrite an existing file (it keeps its UID)")
+	f.StringVar(&copyinLike, "like", "", "take attributes from this object on the volume, and a copy of its extended ACL (VTOCE 0x88) if it has one")
+	f.BoolVarP(&copyinReplace, "replace", "r", false, "overwrite an existing file (it keeps its UID and its extended ACL)")
 	f.BoolVarP(&copyinQuiet, "quiet", "q", false, "no progress line")
 }
 

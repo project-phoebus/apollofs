@@ -15,6 +15,7 @@ type CheckReport struct {
 	ExtraNames           int // objects catalogued under more than one name
 	UncountedNames       int // one-name files and directories with RefCount 0 (apollofs before names were counted)
 	ReservedPages        int // pages reserved but not written (file-map bit 31; read as zeros)
+	ACLs                 int // extended ACL objects (sub type 3), reached through VTOCE 0x88
 	BlocksInUse          int
 	Problems             []string
 }
@@ -138,6 +139,7 @@ func (v *Volume) Check() (*CheckReport, error) {
 	}
 
 	seen := map[uid.UID]bool{}
+	aclHolders := map[uid.UID][]string{}      // ACL object -> the objects whose 0x88 names it
 	names := map[uid.UID]int{}                // directory entries naming each object
 	parents := map[uid.UID]map[uid.UID]bool{} // the directories those entries are in
 	firstName := map[uid.UID]string{}
@@ -180,6 +182,9 @@ func (v *Volume) Check() (*CheckReport, error) {
 			return nil
 		}
 		seen[u] = true
+		if a := e.Header.ObjectACLUID; a != uid.Empty {
+			aclHolders[a] = append(aclHolders[a], p)
+		}
 		m, reserved, fmb, err := v.VTOC.FileMapReserved(e)
 		if err != nil {
 			r.problem("%s: file map: %v", p, err)
@@ -281,6 +286,37 @@ func (v *Volume) Check() (*CheckReport, error) {
 			r.problem("sysboot VTOCX %v does not name a sysboot object", x)
 		}
 	}
+	// extended ACL objects: unnamed, reached through their holders' 0x88
+	var acls []uid.UID
+	for a := range aclHolders {
+		acls = append(acls, a)
+	}
+	sort.Slice(acls, func(i, j int) bool { return aclHolders[acls[i]][0] < aclHolders[acls[j]][0] })
+	for _, a := range acls {
+		holders := aclHolders[a]
+		p := holders[0]
+		if _, ok := slots[a]; !ok {
+			r.problem("%s: ACL object %v (0x88) has no VTOC bucket entry", p, a)
+			continue
+		}
+		if seen[a] {
+			r.problem("%s: ACL object %v (0x88) is also a named object", p, a)
+			continue
+		}
+		e := checkObject(a, uid.Empty, p+" (ACL object)")
+		if e == nil {
+			continue
+		}
+		r.Objects--
+		r.ACLs++
+		if e.Header.SystemType != aclSubType {
+			r.problem("%s: ACL object %v has sub type %d, want %d", p, a, e.Header.SystemType, aclSubType)
+		}
+		if refs := int(e.Header.RefCount); refs != len(holders) {
+			r.problem("%s: ACL object %v RefCount %d but %d objects hold it", p, a, refs, len(holders))
+		}
+	}
+
 	// reference counts and parent pointers, over every name found
 	var counted []uid.UID
 	for u := range names {
